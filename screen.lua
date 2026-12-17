@@ -34,7 +34,7 @@ A group of connected same-color stones is captured and removed when it has no em
 
 Ko rule: you may not immediately recapture in a way that recreates the board position from just before your opponent's last move.
 
-The game ends when both players pass in a row. Territory (surrounded empty points) plus stones on the board are scored per color; White receives a 6.5 point komi to offset Black's first-move advantage.
+The game ends when both players pass in a row. Territory (surrounded empty points) plus stones on the board are scored per color; White receives a %1 point komi to offset Black's first-move advantage.
 
 Note: there is no dead-stone marking step -- capture any dead groups yourself before passing twice, or the score won't reflect them.
 ]])
@@ -48,7 +48,7 @@ Un groupe de pierres connectées de même couleur est capturé et retiré quand 
 
 Règle du Ko : vous ne pouvez pas reprendre immédiatement d'une façon qui recréerait la position du plateau juste avant le dernier coup de l'adversaire.
 
-La partie se termine quand les deux joueurs passent d'affilée. Le territoire (points vides entourés) plus les pierres sur le plateau sont comptés par couleur ; Blanc reçoit un komi de 6.5 points pour compenser l'avantage du premier coup de Noir.
+La partie se termine quand les deux joueurs passent d'affilée. Le territoire (points vides entourés) plus les pierres sur le plateau sont comptés par couleur ; Blanc reçoit un komi de %1 points pour compenser l'avantage du premier coup de Noir.
 
 Remarque : il n'y a pas d'étape de marquage des pierres mortes -- capturez vous-même les groupes morts avant de passer deux fois, sinon le score n'en tiendra pas compte.
 ]]
@@ -115,12 +115,13 @@ function GoScreen:maybeRunAI()
             self.board_widget:refresh(self)
             self:updateStatus()
         else
-            -- This pass can be the second one. When it ends the game the score
-            -- has to be shown, not a note that the computer passed.
-            if board:pass() == "ended" then
+            local result = board:pass()
+            self.board_widget:refresh(self)
+            if result == "ended" then
                 self:showResult()
+            elseif result == "scoring" then
+                self:beginScoring()
             else
-                self.board_widget:refresh(self)
                 self:updateStatus(_("The computer passed."))
             end
         end
@@ -253,7 +254,7 @@ function GoScreen:askKomi()
         value      = self.board.komi,
         value_min  = 0.5,
         value_max  = 100.5,
-        value_step = 1,            -- only walks half points
+        value_step = 1,
         precision  = "%2.1f",
         callback   = function(widget) self:setKomi(widget.value) end,
     })
@@ -263,6 +264,52 @@ end
 -- Result
 -- ---------------------------------------------------------------------------
 
+-- A double pass asks the players which groups are dead: the score means
+-- nothing until they say, and no position analysis can settle it for them.
+function GoScreen:beginScoring()
+    -- A first guess at what is dead, so the player corrects instead of marking
+    -- everything: no eyes and nowhere left to play but the opponent's.
+    self.board:suggestDead()
+    self.board_widget:refresh(self)
+    self.plugin:saveState(self:serializeState())
+    self:updateStatus()
+    self:showMessage(_("Both players passed. Groups that look dead are crossed out — tap to change, then Score, or keep playing."), 4)
+end
+
+-- The bottom bar offers the one thing left to do: settle the score.
+function GoScreen:getRoundOverButtons()
+    if self.board.status == "scoring" then
+        return {
+            { text = _("Score"),        callback = function() self:onScore() end },
+            { text = _("Keep playing"), callback = function() self:onResume() end },
+        }
+    end
+    return ScreenBase.getRoundOverButtons(self)
+end
+
+-- Disagreement about a group is settled by playing on, not by arguing with the
+-- score: the position stands and the passes are cancelled.
+function GoScreen:onResume()
+    if not self.board:resume() then return end
+    self.plugin:saveState(self:serializeState())
+    self:buildLayout()
+    UIManager:setDirty(self, function() return "ui", self.dimen end)
+    self:updateStatus()
+    self:maybeRunAI()
+end
+
+function GoScreen:onScore()
+    if not self.board:finish() then return end
+    self.plugin:saveState(self:serializeState())
+    -- The bar goes from Score to New game, which only a rebuild does.
+    self:buildLayout()
+    UIManager:setDirty(self, function() return "ui", self.dimen end)
+    self:showResult()
+end
+
+-- The status line keeps each side's score (updateStatus with no message), and
+-- a message says who won by. Both the player's pass and the computer's end
+-- here, so the score never goes missing.
 -- A whole-number komi can leave the sides level, so this is not always a win.
 function GoScreen:_resultText()
     local fs = self.board.final_score
@@ -292,6 +339,10 @@ function GoScreen:buildLayout()
             self:makeRulesButtonConfig(T(GAME_RULES_EN, self:_komiLabel()),
                                        T(GAME_RULES_FR, self:_komiLabel())),
         }
+        if self.board.status == "scoring" then
+            table.insert(items, 2, { text = _("Score"), callback = function() self:onScore() end })
+            table.insert(items, 3, { text = _("Keep playing"), callback = function() self:onResume() end })
+        end
         -- Only on the human's turn against the computer, right after "New game".
         if self:canSuggest() then
             table.insert(items, 2, { text = _("Suggest a move"), callback = function() self:onSuggest() end })
@@ -357,6 +408,15 @@ end
 
 function GoScreen:onCellAction(r, c)
     local board = self.board
+    if board.status == "scoring" then
+        -- A tap marks the group under it dead, or brings it back.
+        if board:toggleDead(r, c) then
+            self.board_widget:refresh(self)
+            self.plugin:saveState(self:serializeState())
+            self:updateStatus()
+        end
+        return
+    end
     if board.status ~= "playing" then return end
 
     local result = board:placeStone(r, c)
@@ -382,10 +442,9 @@ function GoScreen:onPass()
     self.plugin:saveState(self:serializeState())
 
     if result == "ended" then
-        self:updateStatus()
-        local fs = board.final_score
-        local winner_label = board.winner == "black" and _("Black side") or _("White side")
-        self:showMessage(T(_("%1 wins! Black: %2  White: %3"), winner_label, fs.black, fs.white), 5)
+        self:showResult()
+    elseif result == "scoring" then
+        self:beginScoring()
     else
         self:updateStatus()
         self:maybeRunAI()
@@ -467,6 +526,9 @@ function GoScreen:updateStatus(msg)
     local status
     if msg then
         status = msg
+    elseif self.board.status == "scoring" then
+        local fs = self.board.final_score
+        status = T(_("Black %1  White %2 — tap dead stones, then Score"), fs.black, fs.white)
     elseif self.board.status == "ended" then
         status = self:_resultText()
     else

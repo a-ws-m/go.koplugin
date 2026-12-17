@@ -151,11 +151,12 @@ describe("Go komi and result", function()
             scr:maybeRunAI()
             runPending(scr)
 
-            -- The pass ends the game and the score is shown: before this the
-            -- screen said only that the computer had passed, with no score.
-            assert.equals("ended", scr.board.status)
+            -- The pass opens the scoring phase, and the score is shown from
+            -- there on: before this the screen said only that the computer
+            -- had passed, with no score anywhere.
+            assert.equals("scoring", scr.board.status)
             assert.is_not_nil(scr.status)
-            assert.is_truthy(scr.status:find("wins"))
+            assert.is_truthy(scr.status:find("Black"))
             assert.is_truthy(scr.status:find("6.5"))
             assert.is_nil(scr.status:find("computer passed"))
         end)
