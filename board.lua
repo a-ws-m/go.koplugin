@@ -450,10 +450,15 @@ function GoBoard:canUndo()
 end
 
 -- Returns false when there is no move to take back.
+-- The komi is a setting, not part of the position: taking a move back does
+-- not take the komi back with it.
 function GoBoard:undo()
     local snap = table.remove(self._undo)
     if not snap then return false end
-    return self:load(snap)
+    local komi = self.komi
+    local ok = self:load(snap)
+    self.komi = komi
+    return ok
 end
 
 -- ---------------------------------------------------------------------------
