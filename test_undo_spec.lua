@@ -108,12 +108,12 @@ describe("Go undo", function()
             assert.equals(0, b.captures.black)
         end)
 
-        it("resumes a game that a double pass ended", function()
+        it("goes back from the scoring phase a double pass opened", function()
             local b = Board:new()
             b:placeStone(5, 5)
             b:pass()
             b:pass()
-            assert.equals("ended", b.status)
+            assert.equals("scoring", b.status)   -- two passes ask, they do not settle
             assert.is_not_nil(b.final_score)
 
             b:undo()
